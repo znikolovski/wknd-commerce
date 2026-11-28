@@ -775,13 +775,22 @@ Cart IDs are optional, nonempty, at most 128 characters. Invalid input errors us
 The Runtime-owned `__OW_NAMESPACE` selects the existing same-namespace public
 `commerce/content-ai/search` action; callers supply no URL/origin or content source.
 Requests use `query.type=vector`, at most eight results and one shared four-second
-deadline, no redirects, and a 64 KiB response limit. Only `/blog/<slug>` or
-`/adventures/<slug>` published search paths with finite normalized scores contribute.
+deadline, no redirects, and a 64 KiB response limit. Only `/blog/<slug>`,
+`/adventures/<slug>` or `/shop/products/<urlKey>` published search paths with finite
+normalized scores contribute. PDP paths must resolve to an enabled product's actual
+catalog `urlKey`; exact component parents (including targeted variants) are matched,
+never product titles, invented SKU mappings or search-provided prices.
 Scores must be at least 0.65 and within 0.1 of the highest returned hit (history
-fallback at least 0.75). Component catalog adventure tags must match retrieved
-slugs; browser slugs/SKU overlap only reinforce these semantic matches. Every required
-bundle component must match. Deterministic rank is average relevance, then ID.
+fallback at least 0.75). Components must match a verified catalog PDP parent or carry
+catalog adventure tags matching retrieved adventure slugs; browser slugs/SKU overlap
+only reinforce these semantic matches. Every required bundle component must match.
+Deterministic rank is average relevance, then ID.
 Thresholds intentionally favor no match over an irrelevant nearest neighbor.
+The existing `discoverProducts` parser supplies the current/history product budget:
+when `maxPrice` is known, candidates with any permitted variant above that unit-price
+ceiling are suppressed (required bundle components must all pass). No additional
+budget regex/parser or intent-routing change is introduced. This read is non-cacheable;
+the existing storefront action returns `Cache-Control: no-store`.
 
 Existing server trust/audience restrictions, promotion windows, financial catalog
 refresh and guest/customer cart ownership remain authoritative. Configurable parents

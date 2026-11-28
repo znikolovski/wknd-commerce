@@ -5,7 +5,7 @@ const { migrateLegacyPromotions, loadPromotionRuntime } = require('../lib/promot
 const { createCart } = require('../lib/cart');
 const { bundleId } = require('../lib/bundles');
 const { runGraphQL } = require('../lib/graphql-server');
-const { validatePromotionInput, relevantAdventures, contextualPromotions } = require('../lib/of1-promotions');
+const { validatePromotionInput, relevantContent, contextualPromotions } = require('../lib/of1-promotions');
 const CATALOG = require('../data/catalog.json');
 
 const NOW = Date.parse('2026-11-28T00:00:00.000Z');
@@ -16,6 +16,12 @@ const promotion = {
   discount: { kind: 'percentage', basisPoints: 2000 }, startsAt: null, endsAt: null,
 };
 const hit = (slug, score = 0.9) => ({ path: `/blog/${slug}`, title: 'Published adventure', score });
+const liveClimbingHits = [
+  { path: '/shop/products/crag-climbing-pants', title: 'Crag Climbing Pants', score: 0.724 },
+  { path: '/shop/products/crag-pack-30l', title: 'Crag Pack 30L', score: 0.714 },
+  { path: '/shop/products/crag-belay-gloves', title: 'Crag Belay Gloves', score: 0.705 },
+  { path: '/shop/products/summit-belay-parka', title: 'Summit Belay Parka', score: 0.702 },
+];
 const response = (results) => ({ ok: true, text: async () => JSON.stringify({ results }) });
 let store;
 let cat;
@@ -45,6 +51,45 @@ test('semantic published adventure tags retrieve existing SKU kit without lexica
   expect(fetchImpl.mock.calls[0][0]).toBe('https://28538-wkndcommerce-stage.adobeioruntime.net/api/v1/web/commerce/content-ai/search');
   expect(JSON.parse(fetchImpl.mock.calls[0][1].body).query).toEqual({ type: 'vector', text: 'A vertical granite expedition' });
   expect(fetchImpl.mock.calls[0][1]).toMatchObject({ redirect: 'error' });
+});
+
+test('live-style PDP vector results resolve actual catalog URL keys and return only targeted products', async () => {
+  const fetchImpl = jest.fn().mockResolvedValue(response(liveClimbingHits));
+  const result = await read([promotion], { query: 'Plan a climbing weekend' }, fetchImpl);
+  expect(result).toHaveLength(1);
+  expect(result[0].products.map((p) => p.sku)).toEqual(['WKND-PCK-004', 'WKND-PNT-002']);
+  expect(result[0].products.find((p) => p.sku === 'WKND-PNT-002').product.name).toBe('Crag Climbing Pants');
+  expect(result[0]).toMatchObject({ kind: 'SKU_GROUP', saving: null, quote_expires_at: null });
+  const variants = {
+    ...promotion, target: { kind: 'skus', values: [
+      'WKND-PNT-002-BASA-M', cat.bySku.get('WKND-PCK-004').variants[0].sku,
+    ] },
+  };
+  expect((await read([variants], { query: 'Plan a climbing weekend' }, fetchImpl))[0].products.map((p) => p.sku))
+    .toEqual(variants.target.values);
+});
+
+test.each([
+  { query: 'Compare climbing gear under AUD 100' },
+  { query: 'Show those instead', history: ['Compare pants under AUD 100'] },
+])('existing discovery budget suppresses incompatible current/history candidates: %j', async (input) => {
+  expect(await read([promotion], input, jest.fn().mockResolvedValue(response(liveClimbingHits)))).toEqual([]);
+});
+
+test.each([
+  '/shop/products/summit-belay-parka',
+  '/shop/products/unknown-product',
+  '/shop/products/crag-climbing-pants?preview=1',
+  'https://evil.test/shop/products/crag-climbing-pants',
+])('unrelated or unverified PDP %s cannot infer a target from title, tags or browser hints', async (path) => {
+  const fetchImpl = jest.fn().mockResolvedValue(response([{
+    path, title: 'Crag Climbing Pants + Crag Pack 30L', score: 0.724,
+    sku: 'WKND-PNT-002', price: 1,
+  }]));
+  expect(await read([promotion], {
+    query: 'Plan a climbing weekend',
+    adventure_slugs: ['yosemite-rock-climbing'], product_skus: ['WKND-PNT-002', 'WKND-PCK-004'],
+  }, fetchImpl)).toEqual([]);
 });
 
 test.each([
@@ -147,7 +192,7 @@ test.each([
 test('empty results are valid, transport failures and missing namespace are explicit', async () => {
   expect(await read([promotion], {}, jest.fn().mockResolvedValue(response([])))).toEqual([]);
   await expect(read([promotion], {}, jest.fn().mockRejectedValue(new Error('deadline')))).rejects.toMatchObject({ code: 'OF1_SEARCH_UNAVAILABLE' });
-  await expect(relevantAdventures({ query: 'test', history: [] }, { namespace: 'https://evil.test' })).rejects.toMatchObject({ code: 'OF1_SEARCH_UNAVAILABLE' });
+  await expect(relevantContent({ query: 'test', history: [] }, { namespace: 'https://evil.test' })).rejects.toMatchObject({ code: 'OF1_SEARCH_UNAVAILABLE' });
 });
 
 test('streamed dependency bodies are size-bounded before parsing', async () => {
@@ -178,6 +223,15 @@ test('bundle uses exact approved quantities, current runtime quote and evaluator
   expect(result[0].products.map((p) => [p.sku, p.quantity])).toEqual(components.map((c) => [c.sku, c.quantity]));
   expect(result[0].saving).toEqual({ currency: 'AUD', value: components.reduce((sum, c) => sum + c.quantity * c.unitPriceMinor, 0) * 0.2 / 100 });
   expect(Date.parse(result[0].quote_expires_at)).toBeGreaterThan(NOW);
+  const pdpFetch = jest.fn().mockResolvedValue(response(components.map((c, i) => ({
+    path: `/shop/products/${cat.byVariantSku.get(c.sku).parent.urlKey}`,
+    title: 'Catalog PDP', score: 0.724 - i * 0.01,
+  }))));
+  const pdpBundle = await contextualPromotions(runtime.catalogSnapshot, cart, runtime,
+    validatePromotionInput({ query: 'Plan a climbing weekend' }), {
+      namespace: '28538-wkndcommerce-stage', fetchImpl: pdpFetch,
+    });
+  expect(pdpBundle).toEqual(result);
   expect(cart).toEqual({ items: [], coupons: [] });
   expect(await read([bundle])).toEqual([]);
   await store.collection('inventory').updateOne({ sku: skus[0] }, { $set: { qty: 0 } });

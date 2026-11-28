@@ -751,7 +751,7 @@ and reporting; recovery sends go only through `executeRun`.
 `wkndOf1Promotions(query: String!, history: [String!], adventure_slugs: [String!],
 product_skus: [String!], cart_id: String): [WkndOf1Promotion!]!` returns zero or one
 promotion: `promotion_id`, `revision`, `name`, `kind` (`SKU_GROUP` or `BUNDLE`),
-nullable `quote_expires_at` and `saving: Money`, and 2–20 unique products with
+nullable `quote_expires_at`, `saving: Money` and `max_price: Float`, and 2–20 unique products with
 `sku`, `quantity: Int`, `cart_quantity: Int`, and the existing `ProductView` interface.
 SKU groups suggest optional quantities of one, never promise savings or buy-all
 requirements, and leave quote/saving null. Bundles use approved exact variants and
@@ -786,11 +786,17 @@ catalog adventure tags matching retrieved adventure slugs; browser slugs/SKU ove
 only reinforce these semantic matches. Every required bundle component must match.
 Deterministic rank is average relevance, then ID.
 Thresholds intentionally favor no match over an irrelevant nearest neighbor.
-The existing `discoverProducts` parser supplies the current/history product budget:
-when `maxPrice` is known, candidates with any permitted variant above that unit-price
+The existing `discoverProducts` parser supplies the current/history product budget;
+its unchanged explicit-budget parsing is shared through `parseBudget` so promotion
+discovery also honors mixed planning requests such as
+`Plan a climbing weekend with gear under $100`, without changing original intent routing.
+When `maxPrice` is known, candidates with any permitted variant above that unit-price
 ceiling are suppressed (required bundle components must all pass). No additional
 budget regex/parser or intent-routing change is introduced. This read is non-cacheable;
 the existing storefront action returns `Cache-Control: no-store`.
+`max_price` exposes the parsed AUD per-product ceiling (null without a budget);
+clients must also recheck the selected configurable child's current unit price
+against it before adding that variant. Strict `under $100` produces a 99.99 ceiling.
 
 Existing server trust/audience restrictions, promotion windows, financial catalog
 refresh and guest/customer cart ownership remain authoritative. Configurable parents

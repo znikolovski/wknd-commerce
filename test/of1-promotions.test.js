@@ -1,7 +1,8 @@
 const { createMemoryStore } = require('../lib/store');
 const { importCatalog } = require('../lib/importer');
 const { loadCatalog, resetCatalogCache, priceFor } = require('../lib/catalog');
-const { migrateLegacyPromotions, loadPromotionRuntime } = require('../lib/promotions');
+const { migrateLegacyPromotions, loadPromotionRuntime, createPromotionService } = require('../lib/promotions');
+const { randomUUID } = require('node:crypto');
 const { createCart } = require('../lib/cart');
 const { bundleId } = require('../lib/bundles');
 const { runGraphQL } = require('../lib/graphql-server');
@@ -74,6 +75,53 @@ test.each([
   { query: 'Show those instead', history: ['Compare pants under AUD 100'] },
 ])('existing discovery budget suppresses incompatible current/history candidates: %j', async (input) => {
   expect(await read([promotion], input, jest.fn().mockResolvedValue(response(liveClimbingHits)))).toEqual([]);
+});
+
+test('actual resolver suppresses both configurable parents for the exact mixed planning budget payload', async () => {
+  await store.collection('prices').updateOne({ sku: 'WKND-PNT-002' }, { $set: { regular: 129, special: null } });
+  await store.collection('prices').updateOne({ sku: 'WKND-PCK-004' }, { $set: { regular: 179, special: null } });
+  const seeded = await createPromotionService({ store, loadCatalog: async () => cat }).createPromotion({
+    actor: { kind: 'ims-operator', subject: 'browser-fixture', orgId: 'OFFLINE@AdobeOrg' },
+    correlationId: randomUUID(),
+  }, {
+    idempotencyKey: randomUUID(),
+    promotion: {
+      name: 'Public climbing gear budget', enabled: true, mode: 'automatic',
+      discount: { kind: 'percentage', basisPoints: 2000 },
+      target: { kind: 'skus', values: ['WKND-PNT-002', 'WKND-PCK-004'] },
+      audienceRestriction: null,
+    },
+  });
+  expect(seeded.ok).toBe(true);
+  const query = `query($query:String!,$history:[String!],$adventures:[String!],$skus:[String!],$cart:String){
+    wkndOf1Promotions(query:$query,history:$history,adventure_slugs:$adventures,product_skus:$skus,cart_id:$cart){
+      promotion_id max_price products{sku product{__typename sku}}}}`;
+  const variables = {
+    query: 'Plan a climbing weekend with gear under $100',
+    history: [], adventures: ['patagonia-trek'], skus: [], cart: null,
+  };
+  const deps = {
+    store, namespace: '28538-wkndcommerce-stage',
+    contentSearchFetchImpl: jest.fn().mockResolvedValue(response(liveClimbingHits)),
+  };
+  const unrestricted = await runGraphQL({
+    query, variables: { ...variables, query: 'Plan a climbing weekend with gear' },
+  }, deps);
+  expect(unrestricted.body.errors).toBeUndefined();
+  expect(unrestricted.body.data.wkndOf1Promotions[0].max_price).toBeNull();
+  expect(unrestricted.body.data.wkndOf1Promotions[0].products).toEqual([
+    { sku: 'WKND-PCK-004', product: { __typename: 'ComplexProductView', sku: 'WKND-PCK-004' } },
+    { sku: 'WKND-PNT-002', product: { __typename: 'ComplexProductView', sku: 'WKND-PNT-002' } },
+  ]);
+  const constrained = await runGraphQL({ query, variables }, deps);
+  expect(constrained.body.errors).toBeUndefined();
+  expect(constrained.body.data.wkndOf1Promotions).toEqual([]);
+  expect(constrained.cacheable).toBe(false);
+  const affordable = await runGraphQL({
+    query, variables: { ...variables, query: 'Plan a climbing weekend with gear under $300' },
+  }, deps);
+  expect(affordable.body.errors).toBeUndefined();
+  expect(affordable.body.data.wkndOf1Promotions[0].max_price).toBe(299.99);
 });
 
 test.each([

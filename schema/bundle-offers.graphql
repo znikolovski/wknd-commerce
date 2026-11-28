@@ -27,6 +27,8 @@ type WkndOf1Promotion {
   kind: String!
   quote_expires_at: String
   saving: Money
+  """Parsed AUD per-product ceiling; null when no budget applies."""
+  max_price: Float
   products: [WkndOf1PromotionProduct!]!
 }
 

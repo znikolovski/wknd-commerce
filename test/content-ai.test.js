@@ -114,9 +114,12 @@ describe('content-ai response shaping', () => {
 
   test('content-only acquisition hits link to and dedupe with canonical authored pages', () => {
     const out = toSearchResponse({
-      results: [hit('canonical', '/blog/quiet-rivers', 0.6), hit('content-only', '/blog/quiet-rivers.plain.html', 0.8)],
+      results: [hit('canonical', '/blog/quiet-rivers', 0.6), hit('content-only', '/blog/quiet-rivers.plain.html', 0.8, {
+        title: '',
+        structured: { headings: { nodes: [{ level: 2, text: 'A section' }, { level: 1, text: 'Quiet Rivers: New Routes' }] } },
+      })],
     }, ORIGIN);
-    expect(out.results).toEqual([expect.objectContaining({ id: 'content-only', path: '/blog/quiet-rivers' })]);
+    expect(out.results).toEqual([expect.objectContaining({ id: 'content-only', path: '/blog/quiet-rivers', title: 'Quiet Rivers: New Routes' })]);
     expect(toGenResponse({
       result: 'Read the river guide.',
       hits: [{ metadata: { url: `${ORIGIN}/blog/quiet-rivers.plain.html` } }],

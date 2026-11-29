@@ -227,6 +227,8 @@ and other consumers rather than deleting it.
   Optional `scope: "editorial"` excludes shop and infrastructure before ranking.
 - `POST /gensearch`: returns native Content AI summaries and canonical supporting
   citations. Missing/invalid citation URLs cannot become homepage links.
+  Content-only editorial search hits use the acquired document's H1 when HTML
+  head-title metadata is absent; titles are not inferred from query text or URLs.
 - `GET /sitemap.xml`: reads the fixed site's canonical XML sitemap and emits
   same-origin published `/blog/` locations using their existing `.plain.html`
   endpoints. It preserves last-modified values and explicitly reports upstream
@@ -234,6 +236,9 @@ and other consumers rather than deleting it.
 
 For durable discovery, configure both the canonical site sitemap and the proxy
 feed as acquisition sitemaps, then remove temporary static article `sourceUrls`.
+Acquisition reconciles the full discovery scope: an article-only seed run can
+remove previously crawled shop documents. Do not switch OF1 to the recovery
+source until both editorial and catalog retrieval are verified.
 Exclude `/of1`, `/fragments`, `/drafts`, `/tools`, `/nav`, `/footer`,
 `/placeholders`, `/templates` and `/promotions` generically, not by search term.
 Use `LIGHTWEIGHT_HTTP`; published articles are static, not JavaScript-only.

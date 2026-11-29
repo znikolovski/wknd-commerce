@@ -746,3 +746,67 @@ Operator tools (CX Coworker via the Commerce MCP) call `createRecoveryEmail({ st
 with `brevo = createBrevoClient({ apiKey: params.BREVO_API_KEY })`: status, pause, resume,
 requestRun, approveRun, executeRun. Brevo's own MCP in CX Coworker is for template/campaign drafts
 and reporting; recovery sends go only through `executeRun`.
+# Contextual OF1 discovery (additive, not Target delivery)
+
+`wkndOf1Promotions(query: String!, history: [String!], adventure_slugs: [String!],
+product_skus: [String!], cart_id: String): [WkndOf1Promotion!]!` returns zero or one
+promotion: `promotion_id`, `revision`, `name`, `kind` (`SKU_GROUP` or `BUNDLE`),
+nullable `quote_expires_at`, `saving: Money` and `max_price: Float`, and 2–20 unique products with
+`sku`, `quantity: Int`, `cart_quantity: Int`, and the existing `ProductView` interface.
+SKU groups suggest optional quantities of one, never promise savings or buy-all
+requirements, and leave quote/saving null. Bundles use approved exact variants and
+quantities, current runtime quote validation and the existing projected-cart evaluator;
+the promotion must win that evaluator. Quote renewal follows the existing runtime
+policy (approved prices/quantities unchanged and current stock verified); discovery
+never persists a quote. Recheck with the current owned active cart before completion.
+
+Queries are nonempty, at most 500 characters. History accepts at most five nonempty
+500-character queries; only the newest two contribute to a fallback vector search.
+The existing Content AI provider accepts only 300 characters: discovery sends the
+first 300 characters of the current query, never sacrifices current text for history,
+and adds history to a fallback only within the remaining provider budget.
+Current-query confident hits take priority. Combined search text is capped at 300.
+Adventure slugs: at most ten, lowercase hyphenated identifiers, 100 characters each.
+Product SKUs: at most twenty, existing SKU format, 3–64 characters.
+Cart IDs are optional, nonempty, at most 128 characters. Invalid input errors use
+`OF1_PROMOTION_INPUT`; search/configuration/transport/response failures use
+`OF1_SEARCH_UNAVAILABLE`, not an artificial empty success.
+
+The Runtime-owned `__OW_NAMESPACE` selects the existing same-namespace public
+`commerce/content-ai/search` action; callers supply no URL/origin or content source.
+Requests use `query.type=vector`, at most eight results and one shared four-second
+deadline, no redirects, and a 64 KiB response limit. Only `/blog/<slug>`,
+`/adventures/<slug>` or `/shop/products/<urlKey>` published search paths with finite
+normalized scores contribute. PDP paths must resolve to an enabled product's actual
+catalog `urlKey`; exact component parents (including targeted variants) are matched,
+never product titles, invented SKU mappings or search-provided prices.
+Scores must be at least 0.65 and within 0.1 of the highest returned hit (history
+fallback at least 0.75). Components must match a verified catalog PDP parent or carry
+catalog adventure tags matching retrieved adventure slugs; browser slugs/SKU overlap
+only reinforce these semantic matches. Every required bundle component must match.
+Deterministic rank is average relevance, then ID.
+Thresholds intentionally favor no match over an irrelevant nearest neighbor.
+The existing `discoverProducts` parser supplies the current/history product budget;
+its unchanged explicit-budget parsing is shared through `parseBudget` so promotion
+discovery also honors mixed planning requests such as
+`Plan a climbing weekend with gear under $100`, without changing original intent routing.
+When `maxPrice` is known, candidates with any permitted variant above that unit-price
+ceiling are suppressed (required bundle components must all pass). No additional
+budget regex/parser or intent-routing change is introduced. This read is non-cacheable;
+the existing storefront action returns `Cache-Control: no-store`.
+`max_price` exposes the parsed AUD per-product ceiling (null without a budget);
+clients must also recheck the selected configurable child's current unit price
+against it before adding that variant. Strict `under $100` produces a 99.99 ceiling.
+
+Existing server trust/audience restrictions, promotion windows, financial catalog
+refresh and guest/customer cart ownership remain authoritative. Configurable parents
+are generic merchandising only, with current permitted in-stock variants, never
+an invented selected variant or promised discount. Discovery creates/writes no carts,
+claims or coupons and does not alter `of1Discovery` intent routing or gateway behavior.
+`wkndPromotionKits(promotion_id: String, cart_id: String)` is also available as the
+prior read-only SKU-group merchandising query; it is not an eligibility/discount grant.
+
+This source-only feature has not been deployed. The isolated branch starts from
+`fb55316`, not a verified current Production release. Do not deploy a rebuilt stale
+baseline or replay release secrets; reconcile with separately verified release source
+and prove the same-namespace proxy and authoritative audience configuration first.

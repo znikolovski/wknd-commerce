@@ -1,3 +1,37 @@
+type WkndPromotionKitProduct {
+  """The promotion's exact SKU target (may be a configurable parent)."""
+  sku: String!
+  cart_quantity: Float!
+  product: ProductView!
+}
+
+type WkndPromotionKit {
+  promotion_id: String!
+  name: String!
+  products: [WkndPromotionKitProduct!]!
+}
+
+type WkndOf1PromotionProduct {
+  sku: String!
+  """Approved required bundle quantity, or optional SKU-group suggested quantity (one)."""
+  quantity: Int!
+  cart_quantity: Int!
+  product: ProductView!
+}
+
+type WkndOf1Promotion {
+  promotion_id: String!
+  revision: Int!
+  name: String!
+  """SKU_GROUP merchandising or an evaluator-verified BUNDLE."""
+  kind: String!
+  quote_expires_at: String
+  saving: Money
+  """Parsed AUD per-product ceiling; null when no budget applies."""
+  max_price: Float
+  products: [WkndOf1PromotionProduct!]!
+}
+
 type WkndBundleOfferComponent {
   sku: String!
   name: String!
@@ -49,6 +83,10 @@ extend type Mutation {
 }
 
 extend type Query {
+  """Read merchandising groups, not discount grants. Provide a promotion or an owned cart."""
+  wkndPromotionKits(promotion_id: String, cart_id: String): [WkndPromotionKit!]!
+  """Read at most one semantically relevant, server-eligible promotion; no cart/grant writes."""
+  wkndOf1Promotions(query: String!, history: [String!], adventure_slugs: [String!], product_skus: [String!], cart_id: String): [WkndOf1Promotion!]!
   """Read the owned confirmed demo booking's seven-day Adventure Essentials offer; no grant writes."""
   wkndAeroBundleOffer(booking_id: String!): WkndAeroBundleOffer!
   """Approved partial kits that win the projected completed cart's single-promotion evaluation.

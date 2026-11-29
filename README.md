@@ -227,6 +227,8 @@ and other consumers rather than deleting it.
   Optional `scope: "editorial"` excludes shop and infrastructure before ranking.
 - `POST /gensearch`: returns native Content AI summaries and canonical supporting
   citations. Missing/invalid citation URLs cannot become homepage links.
+  Content-only editorial search hits use the acquired document's H1 when HTML
+  head-title metadata is absent; titles are not inferred from query text or URLs.
 - `GET /sitemap.xml`: reads the fixed site's canonical XML sitemap and emits
   same-origin published `/blog/` locations using their existing `.plain.html`
   endpoints. It preserves last-modified values and explicitly reports upstream

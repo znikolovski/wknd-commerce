@@ -12,6 +12,25 @@ It provides:
 The storefront lives in the sibling repo `../masterclass-demo`. See its `docs/SHOP.md` for the end-to-end
 architecture and `docs/SHOP-ANALYTICS-PLAN.md` for analytics.
 
+## Contextual OF1 kit discovery
+
+`wkndOf1Promotions(..., merchandising: true)` ranks active promotion compositions
+against Content AI product/adventure context and returns one complete relevant kit.
+Discovery is public merchandising, not a discount decision: audience membership,
+cart minimums and expired discount quotes do not gate it. Current prices, stock,
+exact bundle quantities and query budgets still apply; no savings or quote expiry
+is returned, and no cart, claim or entitlement is written.
+
+The default (`merchandising: false`) preserves the existing eligible-offer contract.
+An optional cart ID still enforces ownership in either mode. The storefront
+discovers without a cart and uses normal authenticated cart APIs only after an
+explicit Add all click. Actual discounts remain subject to the existing evaluator.
+
+Run `npm run schema:build` after editing the additive SDL. Deploy the GraphQL
+action and updated Mesh schema before the frontend uses the new argument.
+Preserve production financial fixes when packaging; do not blindly redeploy the
+whole app to roll out a discovery change.
+
 ## Layout
 
 | Path | Purpose |

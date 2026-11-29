@@ -236,6 +236,9 @@ and other consumers rather than deleting it.
 
 For durable discovery, configure both the canonical site sitemap and the proxy
 feed as acquisition sitemaps, then remove temporary static article `sourceUrls`.
+Acquisition reconciles the full discovery scope: an article-only seed run can
+remove previously crawled shop documents. Do not switch OF1 to the recovery
+source until both editorial and catalog retrieval are verified.
 Exclude `/of1`, `/fragments`, `/drafts`, `/tools`, `/nav`, `/footer`,
 `/placeholders`, `/templates` and `/promotions` generically, not by search term.
 Use `LIGHTWEIGHT_HTTP`; published articles are static, not JavaScript-only.

@@ -9,7 +9,7 @@
 const logging = require('@adobe/aio-lib-core-logging');
 const { aemHeaders } = require('../../lib/aem');
 const { decodeBody, corsHeaders } = require('../../lib/http');
-const { searchBody, genBody, toSearchResponse, toGenResponse } = require('../../lib/content-ai');
+const { searchBody, genBody, toSearchResponse, toGenResponse, editorialSitemap } = require('../../lib/content-ai');
 
 async function main(params) {
   const logger = logging('content-ai', { level: params.LOG_LEVEL || 'info' });
@@ -17,15 +17,31 @@ async function main(params) {
   const cors = corsHeaders(params, headers.origin);
   const method = (params.__ow_method || 'post').toLowerCase();
   if (method === 'options') return { statusCode: 204, headers: { ...cors, 'Access-Control-Max-Age': '600' } };
+  const route = String(params.__ow_path || '').replace(/^\/+/, '');
+  if (route === 'sitemap.xml' && method === 'get') {
+    try {
+      const upstream = await fetch(`${new URL(params.SITE_ORIGIN).origin}/sitemap.xml`, {
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!upstream.ok) throw new Error(`Site sitemap ${upstream.status}`);
+      return {
+        statusCode: 200,
+        headers: { ...cors, 'Content-Type': 'application/xml', 'Cache-Control': 'public, max-age=600' },
+        body: editorialSitemap(await upstream.text(), params.SITE_ORIGIN),
+      };
+    } catch (error) {
+      logger.error(error);
+      return { statusCode: 502, headers: cors, body: { error: 'The content acquisition sitemap is unavailable.' } };
+    }
+  }
   if (method !== 'post') return { statusCode: 405, headers: cors, body: { error: 'POST only' } };
 
-  const route = String(params.__ow_path || '').replace(/^\/+/, '');
   const input = decodeBody(params);
   const source = params.CONTENT_AI_SOURCE;
   const builders = { search: searchBody, gensearch: genBody };
   if (!builders[route]) return { statusCode: 404, headers: cors, body: { error: 'Unknown route' } };
-  const body = builders[route](input, source);
-  if (!body) return { statusCode: 400, headers: cors, body: { error: 'query is required' } };
+  const body = builders[route](input, source, params.SITE_ORIGIN);
+  if (!body) return { statusCode: 400, headers: cors, body: { error: 'A query and supported search scope are required.' } };
 
   try {
     const res = await fetch(`${String(params.CONTENT_AI_URL).replace(/\/$/, '')}/content-sources/${route}`, {

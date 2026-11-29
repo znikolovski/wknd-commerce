@@ -214,6 +214,39 @@ After Commerce and storefront code are ready, enable the existing gateway's
 The storefront's `tools/scripts/test-of1-products.mjs` exercises the real SDK/gateway/
 drop-ins against an isolated in-memory backend without touching live carts.
 
+## Content AI search and acquisition
+
+The public `commerce/content-ai` proxy pins `CONTENT_AI_SOURCE` server-side.
+Use the validated `wknd-adventures-search` acquisition source, whose default
+`fulltext` space indexes mapped text/title/description and supports `source`
+filters. The legacy `wknd-adventures` source had an absent-field default space
+and failed generation even for known indexed documents; retain it for rollback
+and other consumers rather than deleting it.
+
+- `POST /search`: default unscoped vector retrieval is preserved for OF1.
+  Optional `scope: "editorial"` excludes shop and infrastructure before ranking.
+- `POST /gensearch`: returns native Content AI summaries and canonical supporting
+  citations. Missing/invalid citation URLs cannot become homepage links.
+- `GET /sitemap.xml`: reads the fixed site's canonical XML sitemap and emits
+  same-origin published `/blog/` locations using their existing `.plain.html`
+  endpoints. It preserves last-modified values and explicitly reports upstream
+  failures; no IMS credentials are forwarded to the public site.
+
+For durable discovery, configure both the canonical site sitemap and the proxy
+feed as acquisition sitemaps, then remove temporary static article `sourceUrls`.
+Exclude `/of1`, `/fragments`, `/drafts`, `/tools`, `/nav`, `/footer`,
+`/placeholders`, `/templates` and `/promotions` generically, not by search term.
+Use `LIGHTWEIGHT_HTTP`; published articles are static, not JavaScript-only.
+Enable the daily 05:00 UTC schedule after validating acquisition and native
+generation against several unrelated query families.
+
+Build/deploy **only** `commerce/content-ai`; do not redeploy the storefront,
+Mesh or entire app for this change. Verify the Production namespace explicitly.
+Back up the existing executable/configuration privately. Runtime GET parameters
+are opaque encryption-tagged values: never replay them as plaintext. Parameter
+replacement requires verified plaintext Production configuration and a tested
+rollback, not an encrypted GET snapshot.
+
 ## Delegated shoppers (WKND LLM app / ChatGPT)
 
 The WKND LLM app (`../masterclass-demo-llmapp`) lets signed-in shoppers use their cart and check out

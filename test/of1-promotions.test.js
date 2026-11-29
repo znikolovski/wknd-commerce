@@ -206,6 +206,76 @@ test('top-one ranking is deterministic and current query dominates history', asy
   expect(JSON.parse(fetchImpl.mock.calls[1][1].body).query.text).toBe('What should I wear there? | A Yosemite trip | Granite walls');
 });
 
+test('merchandising finds the full nearest kit without audience or cart-minimum qualification', async () => {
+  const restricted = { ...promotion, minimumMerchandiseMinor: 100000,
+    audienceRestriction: { environment: 'production', key: 'climbing-planner', version: 1 } };
+  await store.collection('promotions').insertOne({ _id: ID, ...restricted });
+  const fetchImpl = jest.fn().mockResolvedValue(response([liveClimbingHits[0]]));
+  const query = `query($merchandising:Boolean=false){wkndOf1Promotions(
+    query:"Plan a climbing weekend",merchandising:$merchandising){
+    promotion_id name kind saving{value currency} quote_expires_at products{sku quantity}}}`;
+  const deps = { store, namespace: '28538-wkndcommerce-stage', contentSearchFetchImpl: fetchImpl };
+  const ordinary = await runGraphQL({ query }, deps);
+  expect(ordinary.body.errors).toBeUndefined();
+  expect(ordinary.body.data.wkndOf1Promotions).toEqual([]);
+  const result = await runGraphQL({ query, variables: { merchandising: true } }, deps);
+  expect(result.body.errors).toBeUndefined();
+  expect(result.body.data.wkndOf1Promotions).toEqual([{
+    promotion_id: ID, name: promotion.name, kind: 'SKU_GROUP', saving: null, quote_expires_at: null,
+    products: promotion.target.values.map((sku) => ({ sku, quantity: 1 })),
+  }]);
+  expect(result.cacheable).toBe(false);
+  expect(await store.collection('carts').find({})).toEqual([]);
+  expect(await store.collection('recovery_entitlements').find({})).toEqual([]);
+});
+
+test('merchandising keeps whole-kit stock, budget, dates and meaningful relevance constraints', async () => {
+  const input = validatePromotionInput({ query: 'A granite expedition' });
+  const options = { namespace: '28538-wkndcommerce-stage', merchandising: true,
+    fetchImpl: jest.fn().mockResolvedValue(response([liveClimbingHits[0]])) };
+  const runtime = { definitions: [promotion], nowMs: NOW, trust: jest.fn(() => ({ ok: false })) };
+  const cart = { items: [] };
+  expect(await contextualPromotions(cat, cart, runtime, input, options)).toHaveLength(1);
+  expect(runtime.trust).not.toHaveBeenCalled();
+  for (const change of [{ enabled: false }, { endsAt: new Date(NOW - 1).toISOString() }]) {
+    expect(await contextualPromotions(cat, cart, { ...runtime, definitions: [{ ...promotion, ...change }] },
+      input, options)).toEqual([]);
+  }
+  expect(await contextualPromotions(cat, cart, runtime,
+    validatePromotionInput({ query: 'Gear under AUD 100' }), options)).toEqual([]);
+  expect(await contextualPromotions(cat, cart, runtime, input, {
+    ...options, fetchImpl: jest.fn().mockResolvedValue(response([hit('patagonia-trek')])),
+  })).toEqual([]);
+  cat.bySku.get(promotion.target.values[0]).variants.forEach((v) => {
+    cat.stockBySku.set(v.sku, { qty: 0 });
+  });
+  expect(await contextualPromotions(cat, cart, runtime, input, options)).toEqual([]);
+});
+
+test('unqualified bundle merchandising uses exact full quantities and current prices, not stale quotes', async () => {
+  const components = [
+    { sku: 'WKND-PNT-002-BASA-M', quantity: 2, unitPriceMinor: 1 },
+    { sku: cat.bySku.get('WKND-JKT-004').variants[0].sku, quantity: 3, unitPriceMinor: 1 },
+  ];
+  const bundle = { ...promotion, target: { kind: 'bundle', components,
+    bundleId: bundleId(components), currency: 'AUD', quoteExpiresAt: new Date(NOW - 1).toISOString() } };
+  const cart = { items: [{ sku: components[0].sku, quantity: 1 }] };
+  const input = validatePromotionInput({ query: 'A granite expedition' });
+  const options = { namespace: '28538-wkndcommerce-stage', merchandising: true,
+    fetchImpl: jest.fn().mockResolvedValue(response([liveClimbingHits[0]])) };
+  const runtime = { definitions: [bundle], nowMs: NOW };
+  const result = await contextualPromotions(cat, cart, runtime, input, options);
+  expect(result).toHaveLength(1);
+  expect(result[0]).toMatchObject({ kind: 'BUNDLE', saving: null, quote_expires_at: null });
+  expect(result[0].products.map(({ sku, quantity }) => ({ sku, quantity }))).toEqual(
+    components.map(({ sku, quantity }) => ({ sku, quantity })),
+  );
+  expect(result[0].products[0].product.price.final.amount.value).toBeGreaterThan(0.01);
+  expect(cart.items).toEqual([{ sku: components[0].sku, quantity: 1 }]);
+  cat.stockBySku.set(components[1].sku, { qty: 2 });
+  expect(await contextualPromotions(cat, cart, runtime, input, options)).toEqual([]);
+});
+
 test.each([
   {}, { query: ' ' }, { query: 'q'.repeat(501) }, { query: 'q', history: Array(6).fill('q') },
   { query: 'q', history: ['q'.repeat(501)] }, { query: 'q', adventure_slugs: ['../foo'] },
@@ -323,6 +393,11 @@ test('GraphQL hook is request-scoped, private reads enforce cart auth and never 
   await carts.updateOne({ id: cart.id }, { $set: { customerSub: 'another-shopper' } });
   const denied = await runGraphQL({ query, variables: { id: cart.id } }, deps);
   expect(denied.body.errors).toHaveLength(1);
+  const deniedMerchandising = await runGraphQL({
+    query: query.replace('cart_id:$id)', 'cart_id:$id,merchandising:true)'),
+    variables: { id: cart.id },
+  }, deps);
+  expect(deniedMerchandising.body.errors).toHaveLength(1);
   expect(fetchImpl).toHaveBeenCalledTimes(2);
   await carts.updateOne({ id: cart.id }, { $set: { customerSub: null, status: 'ordered' } });
   const inactive = await runGraphQL({ query, variables: { id: cart.id } }, deps);
